@@ -1,0 +1,15 @@
+# Build
+build/
+cmake-build-*/
+out/
+.qt/
+
+# Conan
+CMakeUserPresets.json
+
+# IDE
+.vscode/
+.vs/
+.idea/
+*.user
+*.suo
