@@ -1,45 +1,43 @@
 #include <crow.h>  // must be included before Qt headers to avoid macro conflicts
 
-#include "serverwindow.h"
+#include "serverbackend.h"
 
-#include <QApplication>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
 #include <thread>
 
 int main(int argc, char *argv[])
 {
-    QApplication app(argc, argv);
+    QGuiApplication app(argc, argv);
 
-    ServerWindow window;
-    window.show();
+    QQmlApplicationEngine engine;
+    ServerBackend backend;
 
+    // Expose backend to QML
+    engine.rootContext()->setContextProperty("backend", &backend);
+
+    engine.load(QUrl(QStringLiteral("qrc:/qml/server.qml")));
+    if (engine.rootObjects().isEmpty())
+        return -1;
+
+    // ── Crow WebSocket server ────────────────────────────────────────
     crow::SimpleApp crowApp;
 
     CROW_WEBSOCKET_ROUTE(crowApp, "/ws")
         .onopen([&](crow::websocket::connection &conn) {
-            {
-                std::lock_guard<std::mutex> lock(window.clients_mutex);
-                window.clients.insert(&conn);
-            }
-            window.notifyClientConnected();
+            backend.addClient(&conn);
+            backend.notifyClientConnected();
         })
         .onmessage([&](crow::websocket::connection & /*conn*/,
                        const std::string &data, bool /*is_binary*/) {
-            window.notifyMessageReceived(QString::fromStdString(data));
-
-            // Broadcast to all connected clients
-            std::lock_guard<std::mutex> lock(window.clients_mutex);
-            for (auto *user : window.clients)
-            {
-                user->send_text(data);
-            }
+            backend.notifyMessageReceived(QString::fromStdString(data));
+            backend.broadcastMessage(data);
         })
         .onclose([&](crow::websocket::connection &conn,
                      const std::string & /*reason*/, uint16_t) {
-            {
-                std::lock_guard<std::mutex> lock(window.clients_mutex);
-                window.clients.erase(&conn);
-            }
-            window.notifyClientDisconnected();
+            backend.removeClient(&conn);
+            backend.notifyClientDisconnected();
         });
 
     // Run crow server in a background thread
@@ -48,7 +46,7 @@ int main(int argc, char *argv[])
     });
     serverThread.detach();
 
-    window.appendLog("服务已启动，监听端口 8080，WebSocket 端点: /ws");
+    backend.appendLog("服务已启动，监听端口 8080，WebSocket 端点: /ws");
 
     int ret = app.exec();
 
